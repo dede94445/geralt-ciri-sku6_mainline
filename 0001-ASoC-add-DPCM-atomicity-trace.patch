@@ -1,0 +1,18 @@
+diff --git a/sound/soc/soc-pcm.c b/sound/soc/soc-pcm.c
+--- a/sound/soc/soc-pcm.c
++++ b/sound/soc/soc-pcm.c
+@@ -1440,6 +1440,14 @@ static int dpcm_be_connect(struct snd_soc_pcm_runtime *fe,
+ 	fe_substream = snd_soc_dpcm_get_substream(fe, stream);
+ 	be_substream = snd_soc_dpcm_get_substream(be, stream);
+
++	dev_info(be->dev,
++		 "DPCM trace: FE=%s (%s), BE=%s (%s), direction=%s\n",
++		 fe->dai_link->name,
++		 fe_substream->pcm->nonatomic ? "nonatomic" : "atomic",
++		 be->dai_link->name,
++		 be_substream->pcm->nonatomic ? "nonatomic" : "atomic",
++		 snd_pcm_direction_name(stream));
++
+ 	if (!fe_substream->pcm->nonatomic && be_substream->pcm->nonatomic)
+ 		return snd_soc_ret(be->dev, -EINVAL,
+ 			"%s: %s is atomic but %s is nonatomic, invalid configuration\n",
