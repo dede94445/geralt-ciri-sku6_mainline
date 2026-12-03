@@ -1,0 +1,92 @@
+From: Local diagnostic patch
+Subject: [PATCH] ASoC: trace DPCM FE/BE trigger sequence and state
+
+Log the selected FE/BE trigger order and the DPCM state/counters before
+and after backend trigger handling. Also log the FE trigger result. This
+helps determine whether a STOP reaches a backend, is skipped due to its
+DPCM state, or fails before/after the FE trigger.
+
+Diagnostic only; no functional behavior is intentionally changed.
+
+diff --git a/sound/soc/soc-pcm.c b/sound/soc/soc-pcm.c
+--- a/sound/soc/soc-pcm.c
++++ b/sound/soc/soc-pcm.c
+@@ -2331,6 +2331,13 @@
+ 		be = dpcm->be;
+ 		be_substream = snd_soc_dpcm_get_substream(be, stream);
+ 
++		dev_info(be->dev,
++			 "DPCM TRIGGER BE enter fe=%s be=%s dir=%s cmd=%d state=%d be_start=%d be_pause=%d fe_pause=%d\n",
++			 fe->dai_link->name, be->dai_link->name,
++			 snd_pcm_direction_name(stream), cmd,
++			 be->dpcm[stream].state, be->dpcm[stream].be_start,
++			 be->dpcm[stream].be_pause, fe->dpcm[stream].fe_pause);
++
+ 		snd_pcm_stream_lock_irqsave_nested(be_substream, flags);
+ 
+ 		/* is this op for this BE ? */
+@@ -2478,6 +2485,12 @@
+ 			break;
+ 		}
+ next:
++		dev_info(be->dev,
++			 "DPCM TRIGGER BE exit fe=%s be=%s dir=%s cmd=%d ret=%d state=%d be_start=%d be_pause=%d fe_pause=%d\n",
++			 fe->dai_link->name, be->dai_link->name,
++			 snd_pcm_direction_name(stream), cmd, ret,
++			 be->dpcm[stream].state, be->dpcm[stream].be_start,
++			 be->dpcm[stream].be_pause, fe->dpcm[stream].fe_pause);
+ 		snd_pcm_stream_unlock_irqrestore(be_substream, flags);
+ 		if (ret)
+ 			break;
+@@ -2491,6 +2504,12 @@
+ {
+ 	struct snd_soc_pcm_runtime *fe = snd_soc_substream_to_rtd(substream);
+ 	int ret;
++
++	dev_info(fe->dev,
++		 "DPCM TRIGGER ORDER fe=%s dir=%s cmd=%d fe_first=%d fe_state=%d runtime_update=%d\n",
++		 fe->dai_link->name, snd_pcm_direction_name(substream->stream),
++		 cmd, fe_first, fe->dpcm[substream->stream].state,
++		 fe->dpcm[substream->stream].runtime_update);
+ 
+ 	/* call trigger on the frontend before the backend. */
+ 	if (fe_first) {
+@@ -2498,6 +2517,10 @@
+ 			fe->dai_link->name, cmd);
+ 
+ 		ret = soc_pcm_trigger(substream, cmd);
++		dev_info(fe->dev,
++			 "DPCM TRIGGER FE result fe=%s dir=%s cmd=%d ret=%d state=%d\n",
++			 fe->dai_link->name, snd_pcm_direction_name(substream->stream),
++			 cmd, ret, fe->dpcm[substream->stream].state);
+ 		if (ret < 0)
+ 			goto end;
+ 
+@@ -2506,6 +2529,10 @@
+ 	/* call trigger on the frontend after the backend. */
+ 	else {
+ 		ret = dpcm_be_dai_trigger(fe, substream->stream, cmd);
++		dev_info(fe->dev,
++			 "DPCM TRIGGER BE sequence result fe=%s dir=%s cmd=%d ret=%d fe_state=%d\n",
++			 fe->dai_link->name, snd_pcm_direction_name(substream->stream),
++			 cmd, ret, fe->dpcm[substream->stream].state);
+ 		if (ret < 0)
+ 			goto end;
+ 
+@@ -2513,8 +2540,16 @@
+ 			fe->dai_link->name, cmd);
+ 
+ 		ret = soc_pcm_trigger(substream, cmd);
++		dev_info(fe->dev,
++			 "DPCM TRIGGER FE result fe=%s dir=%s cmd=%d ret=%d state=%d\n",
++			 fe->dai_link->name, snd_pcm_direction_name(substream->stream),
++			 cmd, ret, fe->dpcm[substream->stream].state);
+ 	}
+ end:
++	dev_info(fe->dev,
++		 "DPCM TRIGGER sequence end fe=%s dir=%s cmd=%d fe_first=%d ret=%d fe_state=%d\n",
++		 fe->dai_link->name, snd_pcm_direction_name(substream->stream),
++		 cmd, fe_first, ret, fe->dpcm[substream->stream].state);
+ 	return snd_soc_ret(fe->dev, ret, "trigger FE cmd: %d failed\n", cmd);
+ }
+ 
