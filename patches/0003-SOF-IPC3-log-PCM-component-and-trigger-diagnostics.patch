@@ -1,0 +1,117 @@
+From: ChatGPT <noreply@openai.com>
+Subject: [PATCH] ASoC: SOF: log IPC3 PCM component and trigger diagnostics
+
+Add temporary, focused diagnostics for PCM-to-host-component binding,
+STREAM_PCM_PARAMS, TRIG_START/STOP and PCM_FREE. The logs capture the host
+component ID, PCM/link identity, direction, stream tag, negotiated format,
+and IPC return values/reply component ID. This is intended to identify why
+the Ciri DSP firmware rejects stream trigger commands.
+
+The patch changes diagnostics only; it does not alter IPC payloads or
+stream-control behavior.
+
+--- a/sound/soc/sof/ipc3-pcm.c
++++ b/sound/soc/sof/ipc3-pcm.c
+@@ -20,6 +20,7 @@
+ 	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+ 	struct sof_ipc_stream stream;
+ 	struct snd_sof_pcm *spcm;
++	int ret;
+ 
+ 	spcm = snd_sof_find_spcm_dai(component, rtd);
+ 	if (!spcm)
+@@ -32,8 +33,17 @@
+ 	stream.hdr.cmd = SOF_IPC_GLB_STREAM_MSG | SOF_IPC_STREAM_PCM_FREE;
+ 	stream.comp_id = spcm->stream[substream->stream].comp_id;
+ 
++	dev_info(sdev->dev,
++		 "SOF PCM DIAG: FREE pcm=%s dir=%s substream=%u comp_id=%u ipc_cmd=%#x\n",
++		 spcm->pcm.caps[substream->stream].name,
++		 substream->stream == SNDRV_PCM_STREAM_PLAYBACK ? "playback" : "capture",
++		 substream->number, stream.comp_id, stream.hdr.cmd);
++
+ 	/* send IPC to the DSP */
+-	return sof_ipc_tx_message_no_reply(sdev->ipc, &stream, sizeof(stream));
++	ret = sof_ipc_tx_message_no_reply(sdev->ipc, &stream, sizeof(stream));
++	dev_info(sdev->dev, "SOF PCM DIAG: FREE result=%d comp_id=%u\n",
++		 ret, stream.comp_id);
++	return ret;
+ }
+ 
+ static int sof_ipc3_pcm_hw_params(struct snd_soc_component *component,
+@@ -120,15 +130,32 @@
+ 	spcm_dbg(spcm, substream->stream, "stream_tag %d\n",
+ 		 pcm.params.stream_tag);
+ 
++	dev_info(sdev->dev,
++		 "SOF PCM DIAG: PARAMS pcm=%s link=%s dir=%s substream=%u comp_id=%u stream_tag=%u ipc_cmd=%#x rate=%u channels=%u frame_fmt=%u valid_bytes=%u container_bytes=%u period_bytes=%u buffer_bytes=%u pages=%u dma=%#x\n",
++		 spcm->pcm.caps[substream->stream].name, rtd->dai_link->name,
++		 substream->stream == SNDRV_PCM_STREAM_PLAYBACK ? "playback" : "capture",
++		 substream->number, pcm.comp_id, pcm.params.stream_tag, pcm.hdr.cmd,
++		 pcm.params.rate, pcm.params.channels, pcm.params.frame_fmt,
++		 pcm.params.sample_valid_bytes, pcm.params.sample_container_bytes,
++		 pcm.params.host_period_bytes, pcm.params.buffer.size,
++		 pcm.params.buffer.pages, pcm.params.buffer.phy_addr);
++
+ 	/* send hw_params IPC to the DSP */
+ 	ret = sof_ipc_tx_message(sdev->ipc, &pcm, sizeof(pcm),
+ 				 &ipc_params_reply, sizeof(ipc_params_reply));
++	dev_info(sdev->dev,
++		 "SOF PCM DIAG: PARAMS result=%d pcm_comp_id=%u stream_tag=%u\n",
++		 ret, pcm.comp_id, pcm.params.stream_tag);
+ 	if (ret < 0) {
+ 		spcm_err(spcm, substream->stream,
+ 			 "STREAM_PCM_PARAMS ipc failed for stream_tag %d\n",
+ 			 pcm.params.stream_tag);
+ 		return ret;
+ 	}
++	dev_info(sdev->dev,
++		 "SOF PCM DIAG: PARAMS reply_comp_id=%u posn_offset=%u stream_tag=%u\n",
++		 ipc_params_reply.comp_id, ipc_params_reply.posn_offset,
++		 pcm.params.stream_tag);
+ 
+ 	ret = snd_sof_set_stream_data_offset(sdev, &spcm->stream[substream->stream],
+ 					     ipc_params_reply.posn_offset);
+@@ -147,6 +174,7 @@
+ 	struct snd_sof_dev *sdev = snd_soc_component_get_drvdata(component);
+ 	struct sof_ipc_stream stream;
+ 	struct snd_sof_pcm *spcm;
++	int ret;
+ 
+ 	spcm = snd_sof_find_spcm_dai(component, rtd);
+ 	if (!spcm)
+@@ -176,8 +204,18 @@
+ 		return -EINVAL;
+ 	}
+ 
++	dev_info(sdev->dev,
++		 "SOF PCM DIAG: TRIGGER pcm=%s link=%s dir=%s substream=%u alsa_cmd=%d ipc_cmd=%#x comp_id=%u stream_tag=%u\n",
++		 spcm->pcm.caps[substream->stream].name, rtd->dai_link->name,
++		 substream->stream == SNDRV_PCM_STREAM_PLAYBACK ? "playback" : "capture",
++		 substream->number, cmd, stream.hdr.cmd, stream.comp_id,
++		 spcm->platform_params[substream->stream].stream_tag);
++
+ 	/* send IPC to the DSP */
+-	return sof_ipc_tx_message_no_reply(sdev->ipc, &stream, sizeof(stream));
++	ret = sof_ipc_tx_message_no_reply(sdev->ipc, &stream, sizeof(stream));
++	dev_info(sdev->dev, "SOF PCM DIAG: TRIGGER result=%d ipc_cmd=%#x comp_id=%u\n",
++		 ret, stream.hdr.cmd, stream.comp_id);
++	return ret;
+ }
+ 
+ static void ssp_dai_config_pcm_params_match(struct snd_sof_dev *sdev, const char *link_name,
+--- a/sound/soc/sof/topology.c
++++ b/sound/soc/sof/topology.c
+@@ -1207,6 +1207,12 @@
+ 
+ 	spcm->stream[dir].comp_id = host_widget->comp_id;
+ 
++	dev_info(sdev->dev,
++		 "SOF PCM DIAG: BIND pcm=%s host_widget=%s dir=%s comp_id=%u\n",
++		 spcm->pcm.caps[dir].name, host_widget->widget->name,
++		 dir == SNDRV_PCM_STREAM_PLAYBACK ? "playback" : "capture",
++		 host_widget->comp_id);
++
+ 	return 0;
+ }
+ 

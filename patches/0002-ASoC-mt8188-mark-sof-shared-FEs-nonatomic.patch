@@ -1,0 +1,19 @@
+diff --git a/sound/soc/mediatek/mt8188/mt8188-mt6359.c b/sound/soc/mediatek/mt8188/mt8188-mt6359.c
+--- a/sound/soc/mediatek/mt8188/mt8188-mt6359.c
++++ b/sound/soc/mediatek/mt8188/mt8188-mt6359.c
+@@ -983,6 +983,7 @@
+ 			SND_SOC_DPCM_TRIGGER_POST,
+ 		},
+ 		.dynamic = 1,
++		.nonatomic = 1,
+ 		.playback_only = 1,
+ 		.dpcm_merged_chan = 1,
+ 		.dpcm_merged_rate = 1,
+@@ -1102,6 +1103,7 @@
+ 			SND_SOC_DPCM_TRIGGER_POST,
+ 		},
+ 		.dynamic = 1,
++		.nonatomic = 1,
+ 		.capture_only = 1,
+ 		.dpcm_merged_chan = 1,
+ 		.dpcm_merged_rate = 1,
