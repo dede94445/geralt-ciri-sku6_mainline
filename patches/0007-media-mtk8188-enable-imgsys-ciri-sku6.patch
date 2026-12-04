@@ -1,0 +1,28 @@
+From: ChatGPT
+Subject: [PATCH] arm64: dts: mediatek: Enable IMGSYS on Ciri
+
+Enable the MT8188 IMGSYS firmware-backed DIP device on Ciri. The
+corresponding driver is already enabled in the SKU6 kernel configuration.
+
+This change is limited to the Ciri camera DTS include. It does not enable
+AIE, whose IRQ and driver revision compatibility still need verification.
+
+---
+ arch/arm64/boot/dts/mediatek/mt8188-geralt-ciri-camera.dtsi | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/mediatek/mt8188-geralt-ciri-camera.dtsi b/arch/arm64/boot/dts/mediatek/mt8188-geralt-ciri-camera.dtsi
+index 4843730c5e87b15d57e44fb18adcaedf5dd36607..9c880f17d849d7208582a77a436bd7d520dc7c43 100644
+--- a/arch/arm64/boot/dts/mediatek/mt8188-geralt-ciri-camera.dtsi
++++ b/arch/arm64/boot/dts/mediatek/mt8188-geralt-ciri-camera.dtsi
+@@ -188,6 +188,10 @@ &scp_c1 {
+ 	status = "okay";
+ };
+ 
++&imgsys_fw {
++	status = "okay";
++};
++
+ &camisp {
+ 	status = "okay";
+ };
