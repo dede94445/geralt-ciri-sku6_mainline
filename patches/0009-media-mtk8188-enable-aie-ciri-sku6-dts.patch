@@ -1,0 +1,28 @@
+From: Ciri MTK ISP7 porting
+Subject: [PATCH] arm64: dts: mediatek: enable AIE on Geralt Ciri SKU6
+
+Enable the MT8188 AIE hardware node for the Ciri SKU6 camera pipeline.
+The SoC-level node already defines the HW 3.1 compatible, MMIO region,
+IRQ, IOMMU ports, power domain and clocks.
+
+This patch only changes the board-level status of that node.
+
+---
+ arch/arm64/boot/dts/mediatek/mt8188-geralt-ciri-camera.dtsi | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/mediatek/mt8188-geralt-ciri-camera.dtsi b/arch/arm64/boot/dts/mediatek/mt8188-geralt-ciri-camera.dtsi
+--- a/arch/arm64/boot/dts/mediatek/mt8188-geralt-ciri-camera.dtsi
++++ b/arch/arm64/boot/dts/mediatek/mt8188-geralt-ciri-camera.dtsi
+@@ -198,6 +198,10 @@
+ &camisp {
+ 	status = "okay";
+ };
+ 
++&aie {
++	status = "okay";
++};
++
+ &cam_raw_a {
+ 	status = "okay";
+ };
