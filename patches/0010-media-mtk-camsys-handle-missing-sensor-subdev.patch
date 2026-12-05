@@ -1,0 +1,20 @@
+diff --git a/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam-ctrl.c b/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam-ctrl.c
+index 50d111d091f5..6d6c454a8bf2 100644
+--- a/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam-ctrl.c
++++ b/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam-ctrl.c
+@@ -1652,10 +1652,14 @@ int mtk_camsys_ctrl_start(struct mtk_cam_ctx *ctx)
+ 	};
+ 	int fps_factor = 1;
+ 
+-	if (ctx->used_raw_num) {
++	if (ctx->used_raw_num && ctx->sensor) {
+ 		v4l2_subdev_call_state_active(ctx->sensor, pad, get_frame_interval, &fi);
+ 		fps_factor = (fi.interval.numerator > 0) ?
+ 				(fi.interval.denominator / fi.interval.numerator / 30) : 1;
++	} else if (ctx->used_raw_num) {
++		dev_warn(ctx->cam->dev,
++			 "%s: ctx(%u) has no sensor subdev; using default 30 fps\n",
++			 __func__, ctx->stream_id);
+ 	}
+ 
+ 	camsys_sensor_ctrl->ctx = ctx;
