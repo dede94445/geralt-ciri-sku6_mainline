@@ -1,0 +1,92 @@
+diff --git a/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam-seninf-drv.c b/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam-seninf-drv.c
+--- a/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam-seninf-drv.c
++++ b/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam-seninf-drv.c
+@@ -1193,9 +1193,10 @@
+ 		return ret;
+ 	}
+ 
+-	/* Select the main rear camera; leave the secondary sensor disabled. */
++	/* Enable the board-wired rear sensors on their dedicated SENINF inputs. */
+ 	if (sd->dev && sd->dev->of_node &&
+-	    of_device_is_compatible(sd->dev->of_node, "galaxycore,gc08a3")) {
++	    (of_device_is_compatible(sd->dev->of_node, "galaxycore,gc08a3") ||
++	     of_device_is_compatible(sd->dev->of_node, "galaxycore,gc05a2"))) {
+ 		link = media_entity_find_link(&sd->entity.pads[0],
+ 					     &ctx->subdev.entity.pads[0]);
+ 		if (!link)
+diff --git a/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam.c b/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam.c
+--- a/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam.c
++++ b/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam.c
+@@ -3738,19 +3738,28 @@
+ 	return 0;
+ }
+ 
+-static bool mtk_cam_seninf_has_gc08a3(struct v4l2_subdev *seninf)
++static int mtk_cam_seninf_get_raw_id(struct v4l2_subdev *seninf)
+ {
+ 	struct media_pad *sensor_pad;
+ 	struct v4l2_subdev *sensor_sd;
+ 
+ 	sensor_pad = media_pad_remote_pad_first(&seninf->entity.pads[0]);
+ 	if (!sensor_pad)
+-		return false;
++		return -1;
+ 
+ 	sensor_sd = media_entity_to_v4l2_subdev(sensor_pad->entity);
+-	return sensor_sd && sensor_sd->dev && sensor_sd->dev->of_node &&
+-		of_device_is_compatible(sensor_sd->dev->of_node,
+-				       "galaxycore,gc08a3");
++	if (!sensor_sd || !sensor_sd->dev || !sensor_sd->dev->of_node)
++		return -1;
++
++	if (of_device_is_compatible(sensor_sd->dev->of_node,
++				    "galaxycore,gc08a3"))
++		return MTKCAM_SUBDEV_RAW_0;
++
++	if (of_device_is_compatible(sensor_sd->dev->of_node,
++				    "galaxycore,gc05a2"))
++		return MTKCAM_SUBDEV_RAW_1;
++
++	return -1;
+ }
+ 
+ static int config_bridge_pad_links(struct mtk_cam_device *cam,
+@@ -3759,8 +3768,15 @@
+ 	struct media_entity *pipe_entity;
+ 	struct media_link *link;
+ 	unsigned int i;
+-	bool main_sensor = mtk_cam_seninf_has_gc08a3(seninf);
++	int raw_id = mtk_cam_seninf_get_raw_id(seninf);
+ 	int ret;
++
++	if (raw_id >= MTKCAM_SUBDEV_RAW_START &&
++	    raw_id >= cam->num_raw_devices) {
++		dev_err(cam->dev, "%s requires unavailable RAW%d\n",
++			seninf->entity.name, raw_id);
++		return -ENODEV;
++	}
+ 
+ 	for (i = MTKCAM_SUBDEV_RAW_START;
+ 	     i < MTKCAM_SUBDEV_RAW_START + cam->num_raw_devices; i++) {
+@@ -3783,8 +3799,8 @@
+ 			return ret;
+ 		}
+ 
+-		/* Route the main sensor to RAW0; keep other routes selectable. */
+-		if (main_sensor && i == MTKCAM_SUBDEV_RAW_0) {
++		/* Route each supported rear sensor to its dedicated RAW engine. */
++		if (raw_id >= MTKCAM_SUBDEV_RAW_START && i == raw_id) {
+ 			link = media_entity_find_link(
+ 				&seninf->entity.pads[MTK_CAM_CIO_PAD_SRC],
+ 				&pipe_entity->pads[MTK_CAM_CIO_PAD_SINK]);
+@@ -3794,8 +3810,8 @@
+ 			ret = media_entity_setup_link(link, MEDIA_LNK_FL_ENABLED);
+ 			if (ret) {
+ 				dev_err(cam->dev,
+-					"failed to enable main SENINF-to-RAW0 link: %d\n",
+-					ret);
++					"failed to enable SENINF-to-RAW%d link: %d\n",
++					raw_id, ret);
+ 				return ret;
+ 			}
+ 		}

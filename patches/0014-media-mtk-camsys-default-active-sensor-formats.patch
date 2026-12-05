@@ -1,0 +1,151 @@
+From: Local kernel work
+Subject: [PATCH] media: mtk-camsys: initialize per-sensor ACTIVE formats
+
+Initialize SENINF and RAW format defaults from the board's two CSI inputs:
+GC08A3 on CSI port 0 and GC05A2 on CSI port 1. Keep TRY and ACTIVE defaults
+consistent so link validation sees the same Bayer code and frame dimensions
+immediately after device registration.
+
+---
+
+--- a/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam-seninf-drv.c
++++ b/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam-seninf-drv.c
+@@ -489,20 +489,17 @@
+ 	}
+ }
+ 
++static void mtk_cam_seninf_get_default_fmt(struct seninf_ctx *ctx,
++					   struct v4l2_mbus_framefmt *fmt);
++
+ static void init_fmt(struct seninf_ctx *ctx)
+ {
++	struct v4l2_mbus_framefmt default_fmt;
+ 	int i;
+ 
+-	for (i = 0; i < ARRAY_SIZE(ctx->fmt); i++) {
+-		ctx->fmt[i].format.code = MEDIA_BUS_FMT_SBGGR10_1X10;
+-		ctx->fmt[i].format.width = DEFAULT_WIDTH;
+-		ctx->fmt[i].format.height = DEFAULT_HEIGHT;
+-		ctx->fmt[i].format.field = V4L2_FIELD_NONE;
+-		ctx->fmt[i].format.colorspace = V4L2_COLORSPACE_SRGB;
+-		ctx->fmt[i].format.xfer_func = V4L2_XFER_FUNC_DEFAULT;
+-		ctx->fmt[i].format.ycbcr_enc = V4L2_YCBCR_ENC_DEFAULT;
+-		ctx->fmt[i].format.quantization = V4L2_QUANTIZATION_DEFAULT;
+-	}
++	mtk_cam_seninf_get_default_fmt(ctx, &default_fmt);
++	for (i = 0; i < ARRAY_SIZE(ctx->fmt); i++)
++		ctx->fmt[i].format = default_fmt;
+ 
+ 	for (i = 0; i < ARRAY_SIZE(ctx->vcinfo.vc); i++)
+ 		ctx->vcinfo.vc[i].pixel_mode = SENINF_DEF_PIXEL_MODE;
+@@ -553,15 +550,44 @@
+ 	.quantization = V4L2_QUANTIZATION_DEFAULT,
+ };
+ 
++static void mtk_cam_seninf_get_default_fmt(struct seninf_ctx *ctx,
++					   struct v4l2_mbus_framefmt *fmt)
++{
++	*fmt = fmt_default;
++
++	switch (ctx->port) {
++	case CSI_PORT_0:
++		fmt->code = MEDIA_BUS_FMT_SRGGB10_1X10;
++		fmt->width = 3264;
++		fmt->height = 2448;
++		break;
++	case CSI_PORT_1:
++		fmt->code = MEDIA_BUS_FMT_SGRBG10_1X10;
++		fmt->width = 2592;
++		fmt->height = 1944;
++		break;
++	default:
++		return;
++	}
++
++	fmt->colorspace = V4L2_COLORSPACE_RAW;
++	fmt->xfer_func = V4L2_XFER_FUNC_NONE;
++	fmt->ycbcr_enc = V4L2_MAP_YCBCR_ENC_DEFAULT(fmt->colorspace);
++	fmt->quantization = V4L2_QUANTIZATION_FULL_RANGE;
++}
++
+ static int mtk_cam_seninf_init_cfg(struct v4l2_subdev *sd,
+ 				   struct v4l2_subdev_state *sd_state)
+ {
++	struct seninf_ctx *ctx = sd_to_ctx(sd);
++	struct v4l2_mbus_framefmt default_fmt;
+ 	struct v4l2_mbus_framefmt *mf;
+ 	unsigned int i;
+ 
++	mtk_cam_seninf_get_default_fmt(ctx, &default_fmt);
+ 	for (i = 0; i < sd->entity.num_pads; i++) {
+ 		mf = v4l2_subdev_state_get_format(sd_state, i);
+-		*mf = fmt_default;
++		*mf = default_fmt;
+ 	}
+ 
+ 	return 0;
+--- a/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam-raw.c
++++ b/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam-raw.c
+@@ -152,6 +152,34 @@
+ 	.ycbcr_enc = V4L2_YCBCR_ENC_DEFAULT,
+ 	.quantization = V4L2_QUANTIZATION_DEFAULT,
+ };
++
++static struct v4l2_mbus_framefmt
++mtk_raw_get_default_fmt(struct mtk_raw_pipeline *pipe)
++{
++	struct v4l2_mbus_framefmt fmt = mfmt_default;
++
++	switch (pipe->id) {
++	case MTKCAM_SUBDEV_RAW_0:
++		fmt.code = MEDIA_BUS_FMT_SRGGB10_1X10;
++		fmt.width = 3264;
++		fmt.height = 2448;
++		break;
++	case MTKCAM_SUBDEV_RAW_1:
++		fmt.code = MEDIA_BUS_FMT_SGRBG10_1X10;
++		fmt.width = 2592;
++		fmt.height = 1944;
++		break;
++	default:
++		return fmt;
++	}
++
++	fmt.colorspace = V4L2_COLORSPACE_RAW;
++	fmt.xfer_func = V4L2_XFER_FUNC_NONE;
++	fmt.ycbcr_enc = V4L2_MAP_YCBCR_ENC_DEFAULT(fmt.colorspace);
++	fmt.quantization = V4L2_QUANTIZATION_FULL_RANGE;
++
++	return fmt;
++}
+ 
+ static bool mtk_cam_raw_resource_calc(struct mtk_cam_device *cam,
+ 				      struct mtk_cam_resource_config *res,
+@@ -2459,15 +2487,17 @@
+ static int mtk_raw_init_cfg(struct v4l2_subdev *sd,
+ 			    struct v4l2_subdev_state *sd_state)
+ {
++	struct v4l2_mbus_framefmt default_fmt;
+ 	struct v4l2_mbus_framefmt *mf;
+ 	unsigned int i;
+ 	struct mtk_raw_pipeline *pipe =
+ 		container_of(sd, struct mtk_raw_pipeline, subdev);
+ 	struct mtk_raw *raw = pipe->raw;
+ 
++	default_fmt = mtk_raw_get_default_fmt(pipe);
+ 	for (i = 0; i < sd->entity.num_pads; i++) {
+ 		mf = v4l2_subdev_state_get_format(sd_state, i);
+-		*mf = mfmt_default;
++		*mf = default_fmt;
+ 
+ 		dev_dbg(raw->cam_dev, "%s init pad:%d format:0x%x\n",
+ 			sd->name, i, mf->code);
+@@ -4814,7 +4844,7 @@
+ 	}
+ 
+ 	for (i = 0; i < sd->entity.num_pads; i++)
+-		pipe->cfg[i].mbus_fmt = mfmt_default;
++		pipe->cfg[i].mbus_fmt = mtk_raw_get_default_fmt(pipe);
+ 
+ 	return 0;
+ 
