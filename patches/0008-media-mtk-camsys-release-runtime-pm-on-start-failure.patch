@@ -1,0 +1,30 @@
+From: ChatGPT
+Subject: [PATCH] media: mtk-camsys: Release runtime PM ref on start failure
+
+mtk_cam_start_ctx() acquires a runtime-PM reference for the first camera
+context with pm_runtime_resume_and_get(). If composer initialization or
+any later context setup step fails, the error path shuts down the remote
+processor but does not drop that reference. This leaves CAMSYS runtime-PM
+usage_count elevated after a failed STREAMON attempt.
+
+Balance the reference in the common failure path, only for the first
+context (the path that acquired it). Keep the existing remote-processor
+shutdown behavior unchanged.
+
+This patch only changes the local error unwind path; it does not alter
+successful streaming or the normal stop path.
+
+--- a/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam.c
++++ b/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam.c
+@@ -3392,8 +3392,10 @@
+ 	isp_composer_uninit(cam);
+ 	cam->composer_cnt--;
+ fail_shutdown:
+-	if (is_first_ctx)
++	if (is_first_ctx) {
++		pm_runtime_put_sync(cam->dev);
+ 		rproc_shutdown(cam->rproc_handle);
++	};
+ 
+ 	return NULL;
+ }
