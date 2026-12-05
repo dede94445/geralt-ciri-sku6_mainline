@@ -1,0 +1,139 @@
+diff --git a/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam-seninf-drv.c b/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam-seninf-drv.c
+--- a/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam-seninf-drv.c
++++ b/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam-seninf-drv.c
+@@ -1119,6 +1119,7 @@
+ 			     const struct media_pad *remote, u32 flags)
+ {
+ 	struct v4l2_subdev *sd;
++	struct v4l2_subdev *sensor_sd;
+ 	struct seninf_ctx *ctx;
+ 
+ 	sd = media_entity_to_v4l2_subdev(entity);
+@@ -1139,10 +1140,17 @@
+ 	} else {
+ 		/* NOTE: update vcinfo once the link becomes enabled */
+ 		if (flags & MEDIA_LNK_FL_ENABLED) {
+-			ctx->sensor_sd =
+-				media_entity_to_v4l2_subdev(remote->entity);
++			sensor_sd = media_entity_to_v4l2_subdev(remote->entity);
++			ctx->sensor_sd = sensor_sd;
+ 			ctx->sensor_pad_idx = remote->index;
+ 			mtk_cam_seninf_get_vcinfo(ctx);
++		} else {
++			sensor_sd = media_entity_to_v4l2_subdev(remote->entity);
++			if (ctx->sensor_sd == sensor_sd) {
++				ctx->sensor_sd = NULL;
++				ctx->sensor_pad_idx = 0;
++				ctx->vcinfo.cnt = 0;
++			}
+ 		}
+ 	}
+ 
+@@ -1168,6 +1176,7 @@
+ 	struct seninf_ctx *ctx = notifier_to_ctx(notifier);
+ 	struct sensor_async_subdev *s_asd =
+ 		container_of(asd, struct sensor_async_subdev, asd);
++	struct media_link *link;
+ 	int ret;
+ 
+ 	dev_info(ctx->dev, "[%s] %s bounded, bus_type:%d, lanes:%d\n",
+@@ -1182,6 +1191,22 @@
+ 			 "failed to create link for %s\n",
+ 			 sd->entity.name);
+ 		return ret;
++	}
++
++	/* Select the main rear camera; leave the secondary sensor disabled. */
++	if (sd->dev && sd->dev->of_node &&
++	    of_device_is_compatible(sd->dev->of_node, "galaxycore,gc08a3")) {
++		link = media_entity_find_link(&sd->entity.pads[0],
++					     &ctx->subdev.entity.pads[0]);
++		if (!link)
++			return -ENOLINK;
++
++		ret = media_entity_setup_link(link, MEDIA_LNK_FL_ENABLED);
++		if (ret) {
++			dev_err(ctx->dev,
++				"failed to enable main sensor link: %d\n", ret);
++			return ret;
++		}
+ 	}
+ 
+ 	ret = v4l2_device_register_subdev_nodes(ctx->subdev.v4l2_dev);
+diff --git a/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam-raw.c b/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam-raw.c
+--- a/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam-raw.c
++++ b/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam-raw.c
+@@ -3092,9 +3092,15 @@
+ 	if (!media_entity_is_streaming(entity) && !(flags & MEDIA_LNK_FL_ENABLED))
+ 		memset(pipe->cfg, 0, sizeof(pipe->cfg));
+ 
+-	if (pad == MTK_RAW_SINK && flags & MEDIA_LNK_FL_ENABLED)
+-		pipe->res_config.seninf =
++	if (pad == MTK_RAW_SINK) {
++		struct v4l2_subdev *seninf_sd =
+ 			media_entity_to_v4l2_subdev(remote->entity);
++
++		if (flags & MEDIA_LNK_FL_ENABLED)
++			pipe->res_config.seninf = seninf_sd;
++		else if (pipe->res_config.seninf == seninf_sd)
++			pipe->res_config.seninf = NULL;
++	}
+ 
+ 	return 0;
+ }
+diff --git a/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam.c b/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam.c
+--- a/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam.c
++++ b/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam.c
+@@ -3738,11 +3738,28 @@
+ 	return 0;
+ }
+ 
++static bool mtk_cam_seninf_has_gc08a3(struct v4l2_subdev *seninf)
++{
++	struct media_pad *sensor_pad;
++	struct v4l2_subdev *sensor_sd;
++
++	sensor_pad = media_pad_remote_pad_first(&seninf->entity.pads[0]);
++	if (!sensor_pad)
++		return false;
++
++	sensor_sd = media_entity_to_v4l2_subdev(sensor_pad->entity);
++	return sensor_sd && sensor_sd->dev && sensor_sd->dev->of_node &&
++		of_device_is_compatible(sensor_sd->dev->of_node,
++				       "galaxycore,gc08a3");
++}
++
+ static int config_bridge_pad_links(struct mtk_cam_device *cam,
+ 				   struct v4l2_subdev *seninf)
+ {
+ 	struct media_entity *pipe_entity;
++	struct media_link *link;
+ 	unsigned int i;
++	bool main_sensor = mtk_cam_seninf_has_gc08a3(seninf);
+ 	int ret;
+ 
+ 	for (i = MTKCAM_SUBDEV_RAW_START;
+@@ -3764,6 +3781,23 @@
+ 				 seninf->entity.name, pipe_entity->name,
+ 				 ret);
+ 			return ret;
++		}
++
++		/* Route the main sensor to RAW0; keep other routes selectable. */
++		if (main_sensor && i == MTKCAM_SUBDEV_RAW_0) {
++			link = media_entity_find_link(
++				&seninf->entity.pads[MTK_CAM_CIO_PAD_SRC],
++				&pipe_entity->pads[MTK_CAM_CIO_PAD_SINK]);
++			if (!link)
++				return -ENOLINK;
++
++			ret = media_entity_setup_link(link, MEDIA_LNK_FL_ENABLED);
++			if (ret) {
++				dev_err(cam->dev,
++					"failed to enable main SENINF-to-RAW0 link: %d\n",
++					ret);
++				return ret;
++			}
+ 		}
+ 	}
+ 
