@@ -1,0 +1,83 @@
+From: OpenAI
+Subject: [PATCH] media: mtk-camsys: add request buffer flow diagnostics
+
+Add temporary diagnostic messages around request buffer association,
+RAW frame completion, and vb2 buffer return. This patch does not change
+streaming or buffer ownership logic; it is intended for a short,
+controlled diagnostic run.
+
+---
+--- a/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam-video.c
++++ b/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam-video.c
+@@ -611,8 +611,12 @@
+ 	dma_port = node->desc.dma_port;
+ 	pipe_id = node->uid.pipe_id;
+ 	req_stream_data = mtk_cam_req_get_s_data(req, pipe_id, 0);
+-	frame_param = &req_stream_data->frame_params;
+ 	mtk_cam_s_data_set_vbuf(req_stream_data, buf, node->desc.id);
++	dev_info(dev,
++		 "diag: vb2 queue node=%s pipe=%u desc=%u vb=%u req=%s s_data=%p buf=%p dma=%pad\n",
++		 node->desc.name, pipe_id, node->desc.id, vb->index,
++		 req->req.debug_str, req_stream_data, buf, &buf->daddr);
++	frame_param = &req_stream_data->frame_params;
+ 
+ 	/* update buffer internal address */
+ 	switch (dma_port) {
+--- a/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam.c
++++ b/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam.c
+@@ -122,9 +122,16 @@
+ 
+ 	s_data_pipe = mtk_cam_req_get_s_data(req, pipe_id, index);
+ 	if (!s_data_pipe) {
++		dev_info(cam->dev,
++			 "diag: return missing s_data req=%s pipe=%d index=%d\n",
++			 req->req.debug_str, pipe_id, index);
+ 		pr_info("%s: get s_data pipe failed", __func__);
+ 		return;
+ 	}
++	dev_info(cam->dev,
++		 "diag: return begin req=%s pipe=%d index=%d s_data=%p seq=%u state=%d\n",
++		 req->req.debug_str, pipe_id, index, s_data_pipe,
++		 s_data_pipe->frame_seq_no, atomic_read(&s_data_pipe->buf_state));
+ 
+ 	if (is_raw_subdev(pipe_id)) {
+ 		buf_start = MTK_RAW_SINK_NUM;
+@@ -134,8 +141,13 @@
+ 	for (i = buf_start; i < buf_end; i++) {
+ 		/* make sure do not touch req/s_data after vb2_buffe_done */
+ 		buf = mtk_cam_s_data_get_vbuf(s_data_pipe, i);
+-		if (!buf)
++		if (!buf) {
++			if (i == MTK_RAW_YUVO_1_OUT)
++				dev_info(cam->dev,
++					 "diag: return lookup YUVO1 missing req=%s pipe=%d index=%d s_data=%p\n",
++					 req->req.debug_str, pipe_id, index, s_data_pipe);
+ 			continue;
++		}
+ 		buf_ret[buf_ret_cnt++] = buf;
+ 		/* clean the stream data for req reinit case */
+ 		mtk_cam_s_data_reset_vbuf(s_data_pipe, i);
+@@ -167,6 +179,10 @@
+ 		if (atomic_read(&req->state) > MTK_CAM_REQ_STATE_PENDING)
+ 			mtk_cam_s_data_update_timestamp(buf, s_data_pipe);
+ 
++		dev_info(cam->dev,
++			 "diag: vb2 done req=%s pipe=%d node=%s vb=%u seq=%u state=%d buf=%p dma=%pad\n",
++			 req->req.debug_str, pipe_id, node->desc.name, vb->index,
++			 buf->vbb.sequence, buf_state, buf, &buf->daddr);
+ 		vb2_buffer_done(&buf->vbb.vb2_buf, buf_state);
+ 	}
+ }
+@@ -519,6 +535,12 @@
+ 				s_data->frame_seq_no);
+ 		}
+ 
++		dev_info(ctx->cam->dev,
++			 "diag: frame done ctx=%u pipe=%d req=%s hw_seq=%u req_seq=%u req_state=%d done=0x%x buf_state=%d s_data=%p s_data_pipe=%p\n",
++			 ctx->stream_id, pipe_id, req->req.debug_str,
++			 dequeued_frame_seq_no, s_data->frame_seq_no,
++			 atomic_read(&req->state), done_status_latch, buf_state,
++			 s_data, s_data_pipe);
+ 		if (mtk_cam_s_data_set_buf_state(s_data_pipe, buf_state)) {
+ 			/* handle vb2_buffer_done */
+ 			if (mtk_cam_req_put(req, pipe_id))
