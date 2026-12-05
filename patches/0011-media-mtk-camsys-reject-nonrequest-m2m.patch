@@ -1,0 +1,50 @@
+diff --git a/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam-video.c b/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam-video.c
+index 5a3a6590450a..786b2566dcff 100644
+--- a/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam-video.c
++++ b/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam-video.c
+@@ -216,6 +216,7 @@ static int mtk_cam_vb2_start_streaming(struct vb2_queue *vq,
+ 	struct media_entity *entity = &node->vdev.entity;
+ 	struct mtk_cam_ctx *ctx = NULL;
+ 	struct device *dev = cam->dev;
++	bool ctx_started = false;
+ 	int ret;
+ 
+ 	/* check entity is linked */
+@@ -233,6 +234,7 @@ static int mtk_cam_vb2_start_streaming(struct vb2_queue *vq,
+ 			ret = -ENOLINK;
+ 			goto fail_return_buffer;
+ 		}
++		ctx_started = true;
+ 	} else {
+ 		ctx = mtk_cam_find_ctx(cam, entity);
+ 		if (WARN_ON(!ctx)) {
+@@ -241,6 +243,16 @@ static int mtk_cam_vb2_start_streaming(struct vb2_queue *vq,
+ 		}
+ 	}
+ 
++	/* A non-request capture needs a connected sensor/SENINF route. */
++	if (!vq->uses_requests && !ctx->sensor) {
++		dev_err(dev, "%s: refusing non-request buffers without a sensor route\n",
++			__func__);
++		ret = -EOPNOTSUPP;
++		if (ctx_started)
++			mtk_cam_stop_ctx(ctx, node);
++		goto fail_return_buffer;
++	}
++
+ 	cam->streaming_pipe |= (1 << node->uid.pipe_id);
+ 	ctx->streaming_pipe |= (1 << node->uid.pipe_id);
+ 	ctx->streaming_node_cnt++;
+diff --git a/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam.c b/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam.c
+index be7e696c2b65..7c635aeff23e 100644
+--- a/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam.c
++++ b/drivers/media/platform/mediatek/isp/isp_7x/camsys/mtk_cam.c
+@@ -2074,6 +2074,8 @@ static int isp_composer_handle_ack(struct mtk_cam_device *cam,
+ 
+ 		if (mtk_cam_is_m2m(ctx)) {
+ 			dev_info(dev, "Unsupport M2M with non-request buffer\n");
++			spin_unlock(&ctx->using_buffer_list.lock);
++			mtk_cam_working_buf_put(buf_entry);
+ 			return -EINVAL;
+ 		}
+ 		goto skip_req;
