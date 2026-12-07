@@ -1,0 +1,42 @@
+--- a/drivers/media/platform/mediatek/isp/isp_7x/imgsys/mtk_imgsys-v4l2.c
++++ b/drivers/media/platform/mediatek/isp/isp_7x/imgsys/mtk_imgsys-v4l2.c
+@@ -405,19 +405,22 @@
+ 		goto fail_stop_pipeline;
+ 	}
+ 
+-	pipe->nodes_streaming++;
+-	if (pipe->nodes_streaming == pipe->nodes_enabled) {
+-		/* Start streaming of the whole pipeline */
++	/* The graph may contain more enabled output links than the current
++	 * request has buffers for. Start the shared hardware on the first
++	 * streaming node, not when every enabled link is streaming.
++	 */
++	if (!pipe->nodes_streaming) {
+ 		ret = v4l2_subdev_call(&pipe->subdev, video, s_stream, 1);
+ 		if (ret < 0) {
+ 			dev_info(pipe->imgsys_dev->dev,
+ 				 "%s:%s: sub dev s_stream(1) failed(%d)\n",
+ 				 pipe->desc->name, node->desc->name, ret);
+-
+ 			goto fail_stop_pipeline;
+ 		}
+ 	}
+ 
++	pipe->nodes_streaming++;
++
+ 	dev_dbg(pipe->imgsys_dev->dev,
+ 		"%s:%s:%s nodes_streaming(0x%llx), nodes_enable(0x%llx)\n",
+ 		__func__, pipe->desc->name, node->desc->name,
+@@ -445,7 +448,11 @@
+ 
+ 	mutex_lock(&pipe->lock);
+ 
+-	if (pipe->streaming) {
++	/* Keep the shared IMG-SYS hardware running until the last video node
++	 * leaves the pipeline. Stopping an earlier node must not abort buffers
++	 * queued on the remaining nodes.
++	 */
++	if (pipe->nodes_streaming == 1 && pipe->streaming) {
+ 		ret = v4l2_subdev_call(&pipe->subdev, video, s_stream, 0);
+ 		if (ret)
+ 			dev_info(pipe->imgsys_dev->dev,
