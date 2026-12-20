@@ -35,7 +35,8 @@ rm -rf $PROJNAME
 git clone https://github.com/dede94445/$REPO_NAME.git --depth=1 $PROJNAME
 
 if [ ! -f "$WORKDIR/$PROJNAME/Makefile" ]; then
-    read -p "Error while getting kernel sources"
+    whiptail --title "Error" \
+         --msgbox "Can't download kernel sources from repository" 10 50
     exit
 fi
 
@@ -45,6 +46,7 @@ menu
 
 kernel_build() {
 check_existing_localrepo
+clear
 export CMDLINE_DC="console=tty1 earlycon=tty1 fbcon=rotate:3 loglevel=7 init=/sbin/init root=$ROOTDISKPART_DC rootwait rw"
 cd $WORKDIR/$PROJNAME
 if [ -f "$WORKDIR/$PROJNAME/patches/*.patch" ]; then
