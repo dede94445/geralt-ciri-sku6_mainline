@@ -1,0 +1,31 @@
+services:
+  kernel_buildkit:
+    image: kernel_buildkit:ubuntu
+    user: 1000:1000
+    container_name: kernel_buildkit
+    entrypoint: /init
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM ubuntu:latest
+        ENV HOMEDIR=/home/ubuntu
+        RUN apt update && apt upgrade -y
+        RUN apt install -y depthcharge-tools make gcc perl bc bison flex file konsole \
+            libssl-dev libelf-dev zstd cpio lld llvm clang build-essential nano git curl wget sudo whiptail
+        RUN rm -rf /var/lib/apt/lists/* && apt clean
+        RUN echo root:toor|chpasswd
+        RUN chmod 777 /usr/src
+        RUN touch /init \
+        &&  chmod +x /init \
+        &&  echo '#!/bin/bash' >> /init \
+        &&  echo 'konsole' >> /init
+        RUN touch $${HOMEDIR}/.bashrc \
+        &&  echo 'clear' >> $${HOMEDIR}/.bashrc \
+        &&  echo 'curl -l https://raw.githubusercontent.com/dede94445/geralt-ciri-sku6_mainline/refs/heads/main/build.sh | bash' >> $${HOMEDIR}/.bashrc \
+    volumes:
+      - $HOME/kernel_buildkit:/usr/src/kernel_buildkit
+      - $XDG_RUNTIME_DIR:/run/user/1000
+    working_dir: /usr/src/kernel_buildkit
+    environment:
+      - XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR
+      - WAYLAND_DISPLAY=$WAYLAND_DISPLAY
